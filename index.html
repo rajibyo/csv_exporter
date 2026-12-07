@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>parcel_sorter</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:#0b110d; color:#8ec9a0; }
+  ::selection { background:#3f6b4e; color:#e8f5ec; }
+  .glow { text-shadow: none; }
+  .cell { height:18px; line-height:18px; }
+  svg.i { width:12px; height:12px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  textarea::placeholder { color:#4d7a5c; }
+  ::-webkit-scrollbar { width:8px; height:8px; } ::-webkit-scrollbar-thumb { background:#27432f; border-radius:4px; } ::-webkit-scrollbar-track { background:#0b110d; }
+  .grid7 { display:grid; grid-template-columns: repeat(6, minmax(0,1fr)) 64px; }
+  .btn { display:inline-flex; align-items:center; gap:4px; padding:2px 10px; border:1px solid #2c4a37; border-radius:4px; font-size:11px; color:#8ec9a0; background:#101a13; }
+  .btn:hover { background:#3f6b4e; color:#e8f5ec; }
+</style>
+</head>
+<body class="min-h-screen text-[11px] py-6 px-3">
+<div class="mx-auto w-full max-w-[780px] space-y-2">
+
+  <section class="border border-[#233628] rounded bg-[#0f1712] p-2">
+    <div class="flex items-center justify-between mb-1.5">
+      <div class="glow font-bold text-xs">&gt; parcel_sorter<span class="animate-pulse">_</span></div>
+      <div class="flex gap-1.5">
+        <button id="gen" class="btn"><svg class="i" viewBox="0 0 24 24"><path d="m5 3 14 9-14 9z"/></svg>Generate</button>
+        <button id="clr" class="btn"><svg class="i" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>Clear</button>
+      </div>
+    </div>
+    <textarea id="raw" rows="2" spellcheck="false" class="w-full bg-[#0b110d] border border-[#233628] rounded px-2 py-1 text-[11px] text-[#8ec9a0] caret-[#8ec9a0] resize-y focus:outline-none focus:border-[#4d7a5c]" placeholder="$ paste raw run data, press Enter to generate (Shift+Enter = new line)"></textarea>
+    <p id="msg" class="mt-1 text-[11px] text-amber-300/80 hidden"></p>
+  </section>
+
+  <section class="border border-[#233628] rounded bg-[#0f1712] p-1.5">
+    <div class="flex items-center justify-between mb-1.5 px-0.5">
+      <span class="text-[10px] text-[#4d7a5c]">output</span>
+      <button id="copy" class="btn !px-1.5 !py-1" title="Copy IDs and amounts" aria-label="Copy IDs and amounts">
+        <svg id="copyi" class="i" style="width:14px;height:14px" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+      </button>
+    </div>
+    <div class="overflow-auto max-h-[68vh]">
+      <div id="grid" class="grid7 min-w-[700px]"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const ID_RE = /^[DSPR][A-Z0-9]{13}$/;
+const ID_ANY = /\b[DSPR][A-Z0-9]{13}\b/gi;
+const STATUSES = ['delivered','on hold','return','return requested','paid return','partial delivery','exchange','lost','damaged'];
+const TITLES = ['Total Assigned','Hold','Return (RTO)','Reattempt','DRTO/Exch/Partial','Delivered','Amount'];
+
+const $ = id => document.getElementById(id);
+let rows = [];
+
+function parse(text) {
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const recs = [], seen = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const id = lines[i].toUpperCase();
+    if (!ID_RE.test(id) || i + 1 >= lines.length) continue;
+    const status = lines[i + 1].toLowerCase();
+    if (!STATUSES.includes(status)) continue;
+    let j = i + 2, block = [];
+    while (j < lines.length && !(ID_RE.test(lines[j].toUpperCase()) && STATUSES.includes((lines[j + 1] || '').toLowerCase()))) { block.push(lines[j]); j++; }
+    // amount = first "N Tk" line just under the status (skips extra tag lines like "LONG HOLD")
+    const m = block.slice(0, 3).map(l => l.match(/^(\d+(?:\.\d+)?)\s*Tk$/i)).find(Boolean);
+    const amount = m ? Number(m[1]) : 0;
+    // DIGITAL: "Payment Method: DIGITAL" appears further down the record (after Collected Amount)
+    const digital = block.some(l => /payment\s*method\s*:\s*digital/i.test(l) || l.toUpperCase() === 'DIGITAL');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    recs.push({ id, status, amount, digital });
+  }
+  if (!recs.length) {
+    (text.match(ID_ANY) || []).forEach(x => {
+      x = x.toUpperCase();
+      if (!seen.has(x)) { seen.add(x); recs.push({ id: x, status: '', amount: 0, digital: false }); }
+    });
+  }
+  return recs;
+}
+
+function build(recs) {
+  recs = recs.filter(r => r.status !== 'damaged');           // damaged: fully ignored
+  const ids = s => recs.filter(r => s.includes(r.status)).map(r => r.id);
+  const amt = r => [r.id, r.digital || r.status === 'lost' ? 0 : r.amount];
+  const col6 = [
+    ...recs.filter(r => r.status === 'delivered').map(amt),
+    ...recs.filter(r => ['paid return','partial delivery','exchange'].includes(r.status)).map(amt),
+    ...recs.filter(r => r.status === 'lost').map(amt),
+  ];
+  return [
+    recs.map(r => r.id), ids(['on hold']), ids(['return']), ids(['return requested']),
+    ids(['paid return','partial delivery','exchange']),
+    col6.map(x => x[0]), col6.map(x => x[1])
+  ];
+}
+
+function render(cols) {
+  const grid = $('grid');
+  grid.innerHTML = '';
+  cols.forEach((col, ci) => {
+    const d = document.createElement('div');
+    d.className = 'flex flex-col' + (ci ? ' border-l border-[#233628]' : '');
+    const total = ci === 6 ? col.reduce((a, b) => a + Number(b || 0), 0) : col.length;
+    d.innerHTML =
+      `<div class="sticky top-0 z-10 bg-[#14211a] text-[#9bd3ac] glow text-[10px] font-bold uppercase tracking-wide text-center px-1 flex items-center justify-center min-h-[30px] leading-tight border-b border-[#2c4a37]">${TITLES[ci]}</div>` +
+      `<div class="sticky top-[30px] z-10 bg-[#0f1a13] text-[#b4e3c1] glow text-center font-bold py-0.5 mb-0.5 border-b border-[#233628]">${total}</div>`;
+    col.forEach(v => {
+      const e = document.createElement('div');
+      e.className = `cell px-1.5 truncate text-[#8ec9a0] text-center ${ci === 6 ? 'text-center font-bold' : ''}`;
+      e.textContent = v;
+      d.appendChild(e);
+    });
+    grid.appendChild(d);
+  });
+  const n = Math.max(0, ...cols.map(c => c.length));
+  rows = Array.from({ length: n }, (_, r) => cols.map(c => c[r] === undefined ? '' : c[r]));
+}
+
+function showMsg(t) { $('msg').textContent = t ? '! ' + t : ''; $('msg').classList.toggle('hidden', !t); }
+
+function generate() {
+  showMsg('');
+  const text = $('raw').value;
+  if (!text.trim()) { render([[],[],[],[],[],[],[]]); return showMsg('Please paste your parcel data first.'); }
+  const cols = build(parse(text));
+  if (!cols[0].length) { render([[],[],[],[],[],[],[]]); return showMsg('No valid parcel IDs were found in the pasted text.'); }
+  render(cols);
+}
+
+function clearAll() { $('raw').value = ''; showMsg(''); render([[],[],[],[],[],[],[]]); $('raw').focus(); }
+
+$('gen').onclick = generate;
+$('clr').onclick = clearAll;
+$('raw').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); generate(); }
+});
+
+$('copy').onclick = async () => {
+  const tsv = rows.map(r => r.join('\t')).join('\n');   // IDs + amounts only (no titles/counts)
+  try { await navigator.clipboard.writeText(tsv); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = tsv; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+  const ic = $('copyi'), orig = ic.innerHTML; ic.innerHTML = '<path d="m5 12 5 5 9-10"/>'; setTimeout(() => ic.innerHTML = orig, 1200);
+};
+
+render([[],[],[],[],[],[],[]]);   // titles + zero counts always visible
+</script>
+</body>
+</html>
