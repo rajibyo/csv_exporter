@@ -47,9 +47,9 @@
 </div>
 
 <script>
-const ID_RE = /^[DSPR][A-Z0-9]{13}$/;
-const ID_ANY = /\b[DSPR][A-Z0-9]{13}\b/gi;
-const STATUSES = ['delivered','on hold','return','return requested','paid return','partial delivery','exchange','lost','damaged'];
+const ID_RE = /^[DSEPR][A-Z0-9]{13}$/;
+const ID_ANY = /\b[DSEPR][A-Z0-9]{13}\b/gi;
+const STATUSES = ['delivered','on hold','return','return requested','reattempt requested','paid return','partial delivery','exchange','lost','damaged'];
 const TITLES = ['Total Assigned','Hold','Return (RTO)','Reattempt','DRTO/Exch/Partial','Delivered','Amount'];
 
 const $ = id => document.getElementById(id);
@@ -92,11 +92,12 @@ function build(recs) {
     ...recs.filter(r => ['paid return','partial delivery','exchange'].includes(r.status)).map(amt),
     ...recs.filter(r => r.status === 'lost').map(amt),
   ];
-  return [
-    recs.map(r => r.id), ids(['on hold']), ids(['return']), ids(['return requested']),
-    ids(['paid return','partial delivery','exchange']),
-    col6.map(x => x[0]), col6.map(x => x[1])
-  ];
+return [
+  recs.map(r => r.id), ids(['on hold']), ids(['return']),
+  ids(['return requested','reattempt requested']),
+  ids(['paid return','partial delivery','exchange']),
+  col6.map(x => x[0]), col6.map(x => x[1])
+];
 }
 
 function render(cols) {
